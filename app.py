@@ -44,10 +44,10 @@ def panel():
     st.info('Waiting for current interval data.'); continue
    first=part.iloc[0]
    st.caption(f"Start: {first['Start ET']}  •  Time remaining: {first['Remaining']}  •  Eastern time")
-   cols=st.columns(4)
-   for col,name in zip(cols,['Coin','Momentum','Reversal','Cross-Crypto']): col.markdown(f'**{name}**')
+   cols=st.columns(5)
+   for col,name in zip(cols,['Coin','Momentum','Reversal','Cross-Crypto','Consensus']): col.markdown(f'**{name}**')
    for coin in COINS:
-    cols=st.columns(4); cols[0].markdown(f'**{coin}**')
+    cols=st.columns(5); cols[0].markdown(f'**{coin}**')
     for col,bot in zip(cols[1:],['Momentum','Reversal','Cross-crypto']):
      match=part[(part.Coin==coin)&(part.Bot==bot)]
      if match.empty:
@@ -55,9 +55,30 @@ def panel():
      r=match.iloc[0]; color={'UP':'green','DOWN':'red','NO TRADE':'gray'}[r.Signal]
      col.markdown(f':{color}-background[**{r.Signal}**]')
      if r.Status!='Recorded': col.caption('Recovered • not scored')
+    votes=part[part.Coin==coin]; expected=2 if coin=='BTC' else 3
+    if len(votes)!=expected: cols[4].caption('Waiting')
+    else:
+     up=int((votes.Signal=='UP').sum()); down=int((votes.Signal=='DOWN').sum())
+     signal='UP' if up>=2 else 'DOWN' if down>=2 else 'NO TRADE'
+     color={'UP':'green','DOWN':'red','NO TRADE':'gray'}[signal]
+     cols[4].markdown(f':{color}-background[**{signal}**]')
+     cols[4].caption(f'{max(up,down)}/{expected} agree' if signal!='NO TRADE' else 'No majority')
+     if not (votes.Status=='Recorded').all(): cols[4].caption('Recovered • not scored')
    st.divider()
  else:
   st.info('Waiting for live market data and interval signals.')
+ st.subheader('Consensus forward accuracy')
+ consensus=[]
+ for (coin,h,start),g in history.groupby(['coin','h','start']):
+  expected=2 if coin=='BTC' else 3
+  if len(g)!=expected or g.actual.isna().any() or g.actual.nunique()!=1: continue
+  up=int((g.signal==1).sum()); down=int((g.signal==-1).sum()); votes=max(up,down)
+  if votes<2: continue
+  consensus.append(dict(coin=coin,h=h,agreement=f'{votes}/{expected}',correct=int((up>down)==bool(g.actual.iloc[0]))))
+ if consensus:
+  cs=pd.DataFrame(consensus).groupby(['coin','h','agreement']).correct.agg(['size','sum','mean']).reset_index(); cs.columns=['Coin','Minutes','Agreement','Signals','Correct','Accuracy']; cs.Accuracy*=100; st.dataframe(cs,hide_index=True)
+ else: st.info('Waiting for settled intervals with at least two agreeing recorded bots.')
+ st.caption('Consensus uses existing recorded votes, including prior history. Agreement is not a probability.')
  st.subheader('Forward accuracy leaderboard'); settled=history[history.actual.notna()].copy(); settled['active']=settled.signal!=0; settled['correct']=settled.active & ((settled.signal>0)==settled.actual); summary=settled.groupby(['coin','h','bot']).agg(total=('signal','size'),signals=('active','sum'),correct=('correct','sum')).reset_index(); summary['accuracy %']=100*summary.correct/summary.signals.replace(0,np.nan); st.dataframe(summary,hide_index=True); st.download_button('Export forward history',history.to_csv(index=False),'research_history.csv'); st.caption('Keep app open to capture new intervals. Cloud storage may reset; export regularly. Missing settlements are not scored.')
 panel()
 with st.expander("Historical holdout results"):
