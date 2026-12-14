@@ -5,7 +5,7 @@ from engine import *
 ROOT=Path(__file__).parent
 st.set_page_config(page_title='Crypto AI Research Lab',layout='wide'); st.title('Crypto AI Research Lab'); st.caption('Experimental paper research • Binance spot USDT direction, not Kalshi settlement • Eastern time')
 config=json.loads((ROOT/'thresholds.json').read_text()); hist=pd.read_csv(ROOT/'historical.csv'); hist['accuracy %']=hist.accuracy*100
-st.subheader('Historical holdout results'); st.dataframe(hist.drop(columns='accuracy'),hide_index=True)
+
 @st.cache_data(ttl=10)
 def live(coin):
  r=requests.get('https://data-api.binance.vision/api/v3/klines',params={'symbol':coin+'USDT','interval':'1m','limit':1000},timeout=10);r.raise_for_status();d=pd.DataFrame(r.json()).iloc[:,:6];d.columns=['t','o','h','l','c','v'];d=d.astype(float);d.index=pd.to_datetime(d.t,unit='ms',utc=True);d=d[d.t+60000<=time.time()*1000];
@@ -36,6 +36,29 @@ def panel():
      rows.append({'Coin':coin,'Minutes':h,'Start ET':label,'Remaining':f'{remain//60}:{remain%60:02d}','Bot':bot,'Signal':{1:'UP',-1:'DOWN',0:'NO TRADE'}[rec[0] if rec else s],'Status':'Recorded' if rec else 'Recovered — not scored'})
   history=pd.read_sql_query('select * from predictions',db)
  if rows:
-  df=pd.DataFrame(rows); st.dataframe(df.style.map(lambda s: 'color: green' if s=='UP' else 'color: red' if s=='DOWN' else 'color: gray',subset=['Signal']),hide_index=True)
+  df=pd.DataFrame(rows)
+  for h in (5,15):
+   st.markdown(f"### {h}-minute predictions")
+   part=df[df.Minutes==h]
+   if part.empty:
+    st.info('Waiting for current interval data.'); continue
+   first=part.iloc[0]
+   st.caption(f"Start: {first['Start ET']}  •  Time remaining: {first['Remaining']}  •  Eastern time")
+   cols=st.columns(4)
+   for col,name in zip(cols,['Coin','Momentum','Reversal','Cross-Crypto']): col.markdown(f'**{name}**')
+   for coin in COINS:
+    cols=st.columns(4); cols[0].markdown(f'**{coin}**')
+    for col,bot in zip(cols[1:],['Momentum','Reversal','Cross-crypto']):
+     match=part[(part.Coin==coin)&(part.Bot==bot)]
+     if match.empty:
+      col.caption('N/A' if coin=='BTC' and bot=='Cross-crypto' else 'Waiting'); continue
+     r=match.iloc[0]; color={'UP':'green','DOWN':'red','NO TRADE':'gray'}[r.Signal]
+     col.markdown(f':{color}-background[**{r.Signal}**]')
+     if r.Status!='Recorded': col.caption('Recovered • not scored')
+   st.divider()
+ else:
+  st.info('Waiting for live market data and interval signals.')
  st.subheader('Forward accuracy leaderboard'); settled=history[history.actual.notna()].copy(); settled['active']=settled.signal!=0; settled['correct']=settled.active & ((settled.signal>0)==settled.actual); summary=settled.groupby(['coin','h','bot']).agg(total=('signal','size'),signals=('active','sum'),correct=('correct','sum')).reset_index(); summary['accuracy %']=100*summary.correct/summary.signals.replace(0,np.nan); st.dataframe(summary,hide_index=True); st.download_button('Export forward history',history.to_csv(index=False),'research_history.csv'); st.caption('Keep app open to capture new intervals. Cloud storage may reset; export regularly. Missing settlements are not scored.')
 panel()
+with st.expander("Historical holdout results"):
+ st.dataframe(hist.drop(columns="accuracy"),hide_index=True)
